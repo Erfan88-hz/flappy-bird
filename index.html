@@ -532,6 +532,31 @@ canvas {
 (function() {
 'use strict';
 
+// Robust start-button handler for embedded Android WebViews (including Eitaa).
+// Capture the click before other page handlers and avoid relying on button bubbling.
+document.addEventListener('click', function(event) {
+  var target = event.target;
+  while (target && target !== document && !(target.id === 'btnPlay')) target = target.parentNode;
+  if (!target || target === document) return;
+  event.preventDefault();
+  event.stopPropagation();
+  if (event.stopImmediatePropagation) event.stopImmediatePropagation();
+  try {
+    startGame();
+  } catch (error) {
+    // Keep the failure visible instead of leaving the menu silently unresponsive.
+    var menu = document.getElementById('mainMenu');
+    var note = document.getElementById('startErrorNotice');
+    if (!note && menu) {
+      note = document.createElement('p');
+      note.id = 'startErrorNotice';
+      note.style.cssText = 'color:#ffb4a8;font-size:13px;margin-top:12px;direction:rtl';
+      menu.appendChild(note);
+    }
+    if (note) note.textContent = 'خطا در اجرای بازی؛ صفحه را دوباره بارگذاری کنید.';
+  }
+}, true);
+
 // ===================== CONSTANTS =====================
 const W = 480;
 const H = 720;
@@ -998,3 +1023,818 @@ function drawCharacter(c, x, y, rot, wingPhase, scale = 1) {
     ctx.fill();
     ctx.fillStyle = '#fff';
     ctx.beginPath();
+    ctx.arc(11.5, -5.5, 1.3, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Beak / mouth
+  if (special !== 'ghost') {
+    ctx.fillStyle = c.beak;
+    ctx.beginPath();
+    if (special === 'eagle') {
+      ctx.moveTo(14, -2);
+      ctx.lineTo(30, 1);
+      ctx.lineTo(14, 5);
+      ctx.closePath();
+    } else if (special === 'bat') {
+      ctx.moveTo(10, 0);
+      ctx.lineTo(18, 2);
+      ctx.lineTo(10, 4);
+      ctx.closePath();
+    } else {
+      ctx.moveTo(14, -1);
+      ctx.lineTo(26, 2);
+      ctx.lineTo(14, 6);
+      ctx.closePath();
+    }
+    ctx.fill();
+    ctx.fillStyle = c.beakHi;
+    ctx.beginPath();
+    ctx.moveTo(15, 0);
+    ctx.lineTo(22, 2);
+    ctx.lineTo(15, 3.5);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  // Tail
+  if (special === 'phoenix' || special === 'dragon') {
+    ctx.fillStyle = c.wing;
+    ctx.beginPath();
+    ctx.moveTo(-14, 0);
+    ctx.quadraticCurveTo(-30, -15, -28, 5);
+    ctx.quadraticCurveTo(-32, 12, -14, 6);
+    ctx.closePath();
+    ctx.fill();
+  } else if (special !== 'ghost' && special !== 'bat') {
+    ctx.fillStyle = c.body[2];
+    ctx.beginPath();
+    ctx.moveTo(-14, -2);
+    ctx.lineTo(-24, -8);
+    ctx.lineTo(-22, 0);
+    ctx.lineTo(-24, 6);
+    ctx.lineTo(-14, 3);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  // Extra: squirrel bushy tail
+  if (special === 'squirrel') {
+    ctx.fillStyle = c.body[1];
+    ctx.beginPath();
+    ctx.ellipse(-18, -6, 10, 14, -0.6, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  ctx.restore();
+}
+
+function drawBird() {
+  drawCharacter(currentChar, bird.x, bird.y, bird.rotation, bird.wingPhase, 1);
+}
+
+// ===================== PIPES =====================
+const pipes = [];
+let pipeSpeed = 2.8;
+let pipeGap = PIPE_GAP_BASE;
+let nextPipeX = W + 100;
+
+function createPipe(x) {
+  const minTop = 70;
+  const maxTop = H - GROUND_H - pipeGap - 70;
+  const topH = minTop + Math.random() * (maxTop - minTop);
+  pipes.push({ x, topH, gap: pipeGap, scored: false, width: PIPE_W });
+}
+
+function resetPipes() {
+  pipes.length = 0;
+  pipeSpeed = 2.8;
+  pipeGap = PIPE_GAP_BASE;
+  nextPipeX = W + 80;
+  createPipe(nextPipeX);
+  createPipe(nextPipeX + PIPE_SPAWN_DIST);
+  nextPipeX += PIPE_SPAWN_DIST * 2;
+}
+
+function updatePipes() {
+  for (let i = pipes.length - 1; i >= 0; i--) {
+    const p = pipes[i];
+    p.x -= pipeSpeed;
+    if (!p.scored && p.x + p.width < bird.x) {
+      p.scored = true;
+      score++;
+      sfxScore();
+      spawnParticles(bird.x, bird.y, 10, '#ffd700', 3.5, 35);
+      if (score % 5 === 0) {
+        pipeSpeed = Math.min(5.5, pipeSpeed + 0.18);
+        pipeGap = Math.max(130, pipeGap - 2);
+      }
+    }
+    if (p.x + p.width < -20) pipes.splice(i, 1);
+  }
+  if (pipes.length && pipes[pipes.length - 1].x < W - PIPE_SPAWN_DIST) {
+    createPipe(W + 40);
+  }
+}
+
+function drawPipe(p) {
+  const top = p.topH;
+  const botY = top + p.gap;
+  const botH = H - GROUND_H - botY;
+  const w = p.width;
+  const x = p.x;
+
+  // Theme-aware pipe colors
+  let green1 = '#3dbb3d', green2 = '#2a9a2a', green3 = '#1e7a1e';
+  let rim = '#2ecc40', rimDark = '#1a8a28';
+  if (currentBg.id === 'night' || currentBg.id === 'space') {
+    green1 = '#2a7a4a'; green2 = '#1a5a3a'; green3 = '#0f3a2a';
+    rim = '#3a9a5a'; rimDark = '#1a6a3a';
+  } else if (currentBg.id === 'sunset') {
+    green1 = '#5a9a3a'; green2 = '#3a7a2a'; green3 = '#2a5a1a';
+  } else if (currentBg.id === 'snow') {
+    green1 = '#6ab0a0'; green2 = '#4a9080'; green3 = '#3a7060';
+    rim = '#8ad0c0'; rimDark = '#5aa090';
+  }
+
+  function drawSegment(px, py, pw, ph, isTop) {
+    const g = ctx.createLinearGradient(px, 0, px + pw, 0);
+    g.addColorStop(0, green3);
+    g.addColorStop(0.15, green1);
+    g.addColorStop(0.5, green2);
+    g.addColorStop(0.85, green1);
+    g.addColorStop(1, green3);
+    ctx.fillStyle = g;
+    ctx.fillRect(px, py, pw, ph);
+    ctx.fillStyle = 'rgba(255,255,255,0.18)';
+    ctx.fillRect(px + 8, py, 6, ph);
+    const rimH = 28;
+    const rimW = pw + 12;
+    const rimX = px - 6;
+    const rimY = isTop ? py + ph - rimH : py;
+    const rg = ctx.createLinearGradient(rimX, 0, rimX + rimW, 0);
+    rg.addColorStop(0, rimDark);
+    rg.addColorStop(0.2, rim);
+    rg.addColorStop(0.5, '#48d448');
+    rg.addColorStop(0.8, rim);
+    rg.addColorStop(1, rimDark);
+    ctx.fillStyle = rg;
+    ctx.fillRect(rimX, rimY, rimW, rimH);
+    ctx.strokeStyle = 'rgba(0,0,0,0.25)';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(rimX, rimY, rimW, rimH);
+    ctx.fillStyle = 'rgba(255,255,255,0.18)';
+    ctx.fillRect(rimX + 4, rimY + 3, rimW - 8, 4);
+  }
+
+  ctx.fillStyle = 'rgba(0,0,0,0.12)';
+  ctx.fillRect(x + 6, 0, w, top);
+  ctx.fillRect(x + 6, botY, w, botH);
+  drawSegment(x, 0, w, top, true);
+  drawSegment(x, botY, w, botH, false);
+}
+
+// ===================== ENVIRONMENT =====================
+let cloudOffset1 = 0;
+let cloudOffset2 = 200;
+let groundOffset = 0;
+let rainDrops = [];
+let snowflakes = [];
+let stars = [];
+
+// Init stars
+for (let i = 0; i < 60; i++) {
+  stars.push({ x: Math.random() * W, y: Math.random() * (H - GROUND_H - 40), s: Math.random() * 1.8 + 0.4, a: Math.random() });
+}
+// Init rain
+for (let i = 0; i < 50; i++) {
+  rainDrops.push({ x: Math.random() * W, y: Math.random() * H, len: 10 + Math.random() * 15, spd: 8 + Math.random() * 6 });
+}
+// Init snow
+for (let i = 0; i < 40; i++) {
+  snowflakes.push({ x: Math.random() * W, y: Math.random() * H, s: 1.5 + Math.random() * 3, spd: 0.8 + Math.random() * 1.5, drift: Math.random() * 0.5 });
+}
+
+const hills = [];
+for (let i = 0; i < 6; i++) {
+  hills.push({
+    x: i * 160 - 40,
+    h: 40 + Math.random() * 50,
+    w: 140 + Math.random() * 80
+  });
+}
+
+function updateEnv() {
+  const spd = gameState === State.PLAYING ? 1 : 0.3;
+  cloudOffset1 -= 0.35 * spd;
+  cloudOffset2 -= 0.6 * spd;
+  groundOffset -= pipeSpeed * (gameState === State.PLAYING ? 1 : 0);
+  if (cloudOffset1 < -180) cloudOffset1 += W + 200;
+  if (cloudOffset2 < -180) cloudOffset2 += W + 280;
+  if (groundOffset <= -48) groundOffset += 48;
+
+  if (currentBg.rain) {
+    for (const r of rainDrops) {
+      r.y += r.spd * spd;
+      r.x -= 1.5 * spd;
+      if (r.y > H) { r.y = -20; r.x = Math.random() * W; }
+      if (r.x < 0) r.x += W;
+    }
+  }
+  if (currentBg.snow) {
+    for (const s of snowflakes) {
+      s.y += s.spd * spd;
+      s.x += Math.sin(frame * 0.02 + s.x) * s.drift;
+      if (s.y > H) { s.y = -10; s.x = Math.random() * W; }
+    }
+  }
+}
+
+function drawBackground() {
+  const bg = currentBg;
+  // Sky
+  const sky = ctx.createLinearGradient(0, 0, 0, H - GROUND_H);
+  sky.addColorStop(0, bg.sky[0]);
+  sky.addColorStop(0.4, bg.sky[1]);
+  sky.addColorStop(0.75, bg.sky[2]);
+  sky.addColorStop(1, bg.sky[3]);
+  ctx.fillStyle = sky;
+  ctx.fillRect(0, 0, W, H - GROUND_H);
+
+  // Stars
+  if (bg.stars) {
+    for (const st of stars) {
+      const tw = 0.5 + 0.5 * Math.sin(frame * 0.05 + st.a * 10);
+      ctx.globalAlpha = tw * 0.9;
+      ctx.fillStyle = '#fff';
+      ctx.beginPath();
+      ctx.arc(st.x, st.y, st.s * tw, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  // Nebula for space
+  if (bg.nebula) {
+    const n1 = ctx.createRadialGradient(120, 150, 10, 120, 150, 120);
+    n1.addColorStop(0, 'rgba(120,40,180,0.25)');
+    n1.addColorStop(1, 'rgba(120,40,180,0)');
+    ctx.fillStyle = n1;
+    ctx.beginPath();
+    ctx.arc(120, 150, 120, 0, Math.PI * 2);
+    ctx.fill();
+    const n2 = ctx.createRadialGradient(350, 80, 10, 350, 80, 100);
+    n2.addColorStop(0, 'rgba(40,80,200,0.2)');
+    n2.addColorStop(1, 'rgba(40,80,200,0)');
+    ctx.fillStyle = n2;
+    ctx.beginPath();
+    ctx.arc(350, 80, 100, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Sun
+  if (bg.sun) {
+    const sunX = W - 80;
+    const sunY = bg.id === 'sunset' ? 160 : 90;
+    const sunR = bg.id === 'sunset' ? 48 : 38;
+    const sunGlow = ctx.createRadialGradient(sunX, sunY, 5, sunX, sunY, 70);
+    sunGlow.addColorStop(0, bg.id === 'sunset' ? 'rgba(255,120,50,0.9)' : 'rgba(255,240,150,0.9)');
+    sunGlow.addColorStop(0.4, bg.id === 'sunset' ? 'rgba(255,100,40,0.35)' : 'rgba(255,220,80,0.35)');
+    sunGlow.addColorStop(1, 'rgba(255,200,50,0)');
+    ctx.fillStyle = sunGlow;
+    ctx.beginPath();
+    ctx.arc(sunX, sunY, 70, 0, Math.PI * 2);
+    ctx.fill();
+    const sunGrad = ctx.createRadialGradient(sunX - 8, sunY - 8, 4, sunX, sunY, sunR);
+    sunGrad.addColorStop(0, bg.id === 'sunset' ? '#ffcc80' : '#fffde0');
+    sunGrad.addColorStop(0.6, bg.id === 'sunset' ? '#ff8c42' : '#ffe566');
+    sunGrad.addColorStop(1, bg.id === 'sunset' ? '#ff6b35' : '#ffc107');
+    ctx.fillStyle = sunGrad;
+    ctx.beginPath();
+    ctx.arc(sunX, sunY, sunR, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Moon
+  if (bg.moon) {
+    const mx = W - 90, my = 90;
+    ctx.fillStyle = 'rgba(255,255,220,0.9)';
+    ctx.beginPath();
+    ctx.arc(mx, my, 28, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = bg.sky[0];
+    ctx.beginPath();
+    ctx.arc(mx + 10, my - 6, 22, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Hills
+  for (let i = 0; i < hills.length; i++) {
+    const hill = hills[i];
+    const hx = ((hill.x - groundOffset * 0.15) % (W + 200) + W + 200) % (W + 200) - 100;
+    ctx.fillStyle = bg.hills[i % 2];
+    ctx.beginPath();
+    ctx.moveTo(hx - hill.w / 2, H - GROUND_H);
+    ctx.quadraticCurveTo(hx, H - GROUND_H - hill.h, hx + hill.w / 2, H - GROUND_H);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  // Buildings for city
+  if (bg.buildings) {
+    const buildings = [
+      {x: 30, w: 40, h: 90}, {x: 80, w: 35, h: 120}, {x: 130, w: 50, h: 70},
+      {x: 200, w: 45, h: 140}, {x: 260, w: 30, h: 100}, {x: 310, w: 55, h: 80},
+      {x: 380, w: 40, h: 110}, {x: 430, w: 35, h: 95}
+    ];
+    for (const b of buildings) {
+      const bx = ((b.x - groundOffset * 0.25) % (W + 100) + W + 100) % (W + 100) - 20;
+      ctx.fillStyle = '#1a2a4a';
+      ctx.fillRect(bx, H - GROUND_H - b.h, b.w, b.h);
+      // Windows
+      ctx.fillStyle = 'rgba(255,220,100,0.6)';
+      for (let wy = 10; wy < b.h - 10; wy += 14) {
+        for (let wx = 6; wx < b.w - 6; wx += 12) {
+          if (Math.random() > 0.3) ctx.fillRect(bx + wx, H - GROUND_H - b.h + wy, 6, 8);
+        }
+      }
+    }
+  }
+
+  // Trees for forest
+  if (bg.trees) {
+    for (let i = 0; i < 5; i++) {
+      const tx = ((i * 110 - groundOffset * 0.2) % (W + 120) + W + 120) % (W + 120) - 30;
+      // Trunk
+      ctx.fillStyle = '#5a3a1a';
+      ctx.fillRect(tx - 6, H - GROUND_H - 50, 12, 50);
+      // Foliage
+      ctx.fillStyle = '#2a6a1a';
+      ctx.beginPath();
+      ctx.moveTo(tx, H - GROUND_H - 110);
+      ctx.lineTo(tx - 30, H - GROUND_H - 50);
+      ctx.lineTo(tx + 30, H - GROUND_H - 50);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#3a8a2a';
+      ctx.beginPath();
+      ctx.moveTo(tx, H - GROUND_H - 95);
+      ctx.lineTo(tx - 24, H - GROUND_H - 55);
+      ctx.lineTo(tx + 24, H - GROUND_H - 55);
+      ctx.closePath();
+      ctx.fill();
+    }
+  }
+
+  // Clouds
+  function drawCloud(cx, cy, scale, alpha) {
+    if (alpha < 0.05) return;
+    ctx.globalAlpha = alpha * (bg.cloudAlpha || 0.8);
+    ctx.fillStyle = bg.id === 'night' || bg.id === 'space' ? 'rgba(200,200,220,0.5)' : '#fff';
+    ctx.beginPath();
+    ctx.arc(cx, cy, 22 * scale, 0, Math.PI * 2);
+    ctx.arc(cx + 25 * scale, cy - 8 * scale, 28 * scale, 0, Math.PI * 2);
+    ctx.arc(cx + 52 * scale, cy, 20 * scale, 0, Math.PI * 2);
+    ctx.arc(cx + 28 * scale, cy + 10 * scale, 18 * scale, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 1;
+  }
+  if (bg.cloudAlpha > 0) {
+    drawCloud(cloudOffset1, 80, 1.1, 0.85);
+    drawCloud(cloudOffset1 + 220, 140, 0.85, 0.7);
+    drawCloud(cloudOffset2, 100, 1.0, 0.8);
+    drawCloud(cloudOffset2 + 180, 160, 0.7, 0.65);
+    drawCloud(cloudOffset2 + 340, 70, 0.9, 0.75);
+  }
+
+  // Rain
+  if (bg.rain) {
+    ctx.strokeStyle = 'rgba(180,200,255,0.45)';
+    ctx.lineWidth = 1.5;
+    for (const r of rainDrops) {
+      ctx.beginPath();
+      ctx.moveTo(r.x, r.y);
+      ctx.lineTo(r.x - 2, r.y + r.len);
+      ctx.stroke();
+    }
+  }
+
+  // Snow
+  if (bg.snow) {
+    ctx.fillStyle = 'rgba(255,255,255,0.85)';
+    for (const s of snowflakes) {
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, s.s, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+}
+
+function drawGround() {
+  const bg = currentBg;
+  const gy = H - GROUND_H;
+  const dirt = ctx.createLinearGradient(0, gy, 0, H);
+  dirt.addColorStop(0, bg.ground[0]);
+  dirt.addColorStop(0.3, bg.ground[1]);
+  dirt.addColorStop(1, bg.ground[2]);
+  ctx.fillStyle = dirt;
+  ctx.fillRect(0, gy, W, GROUND_H);
+
+  const grass = ctx.createLinearGradient(0, gy - 8, 0, gy + 22);
+  grass.addColorStop(0, bg.grass[0]);
+  grass.addColorStop(0.5, bg.grass[1]);
+  grass.addColorStop(1, bg.grass[2]);
+  ctx.fillStyle = grass;
+  ctx.fillRect(0, gy - 8, W, 30);
+
+  ctx.fillStyle = bg.grass[0];
+  for (let x = groundOffset % 24; x < W + 24; x += 24) {
+    ctx.beginPath();
+    ctx.moveTo(x, gy - 8);
+    ctx.lineTo(x + 6, gy - 18);
+    ctx.lineTo(x + 12, gy - 8);
+    ctx.fill();
+  }
+  ctx.fillStyle = bg.grass[2];
+  for (let x = (groundOffset % 24) + 12; x < W + 24; x += 24) {
+    ctx.beginPath();
+    ctx.moveTo(x, gy - 6);
+    ctx.lineTo(x + 5, gy - 14);
+    ctx.lineTo(x + 10, gy - 6);
+    ctx.fill();
+  }
+  ctx.strokeStyle = 'rgba(0,0,0,0.3)';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(0, gy - 8);
+  ctx.lineTo(W, gy - 8);
+  ctx.stroke();
+}
+
+// ===================== COLLISION =====================
+function checkCollision() {
+  if (bird.y + 12 > H - GROUND_H) {
+    bird.y = H - GROUND_H - 12;
+    return true;
+  }
+  if (bird.y - 12 < 0) {
+    bird.y = 12;
+    bird.vy = 0;
+  }
+  const bx = bird.x, by = bird.y, br = 12;
+  for (const p of pipes) {
+    if (bx + br > p.x && bx - br < p.x + p.width) {
+      if (by - br < p.topH || by + br > p.topH + p.gap) return true;
+    }
+  }
+  return false;
+}
+
+// ===================== UI HELPERS =====================
+function showPanel(id) {
+  ['mainMenu','howToPanel','settingsPanel','customPanel','pausePanel','gameOverPanel'].forEach(p => {
+    document.getElementById(p).classList.add('hidden');
+  });
+  if (id) document.getElementById(id).classList.remove('hidden');
+}
+
+function showHUD(v) {
+  document.getElementById('hud').classList.toggle('hidden', !v);
+}
+
+function getMedal(s) {
+  if (s >= 40) return { cls: 'gold', text: '🥇' };
+  if (s >= 20) return { cls: 'silver', text: '🥈' };
+  if (s >= 10) return { cls: 'bronze', text: '🥉' };
+  return { cls: 'none', text: '—' };
+}
+
+// ===================== CUSTOMIZATION UI =====================
+function buildOptionGrid(containerId, items, selectedId, onSelect) {
+  const grid = document.getElementById(containerId);
+  grid.innerHTML = '';
+  items.forEach(item => {
+    const card = document.createElement('div');
+    card.className = 'option-card' + (item.id === selectedId ? ' selected' : '');
+    card.innerHTML = `<div class="emoji">${item.emoji}</div><div class="label">${item.name}</div>`;
+    card.addEventListener('click', () => {
+      onSelect(item.id);
+      // Update selection visuals
+      grid.querySelectorAll('.option-card').forEach(c => c.classList.remove('selected'));
+      card.classList.add('selected');
+      sfxButton();
+    });
+    grid.appendChild(card);
+  });
+}
+
+function openCustomPanel() {
+  buildOptionGrid('birdGrid', BIRDS, settings.characterId, (id) => {
+    applyCharacter(id);
+    saveSettings();
+  });
+  buildOptionGrid('animalGrid', ANIMALS, settings.characterId, (id) => {
+    applyCharacter(id);
+    saveSettings();
+  });
+  buildOptionGrid('bgGrid', BACKGROUNDS, settings.backgroundId, (id) => {
+    applyBackground(id);
+    saveSettings();
+  });
+  // Reset tabs
+  document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+  document.querySelector('.tab-btn[data-tab="birds"]').classList.add('active');
+  document.getElementById('tabBirds').classList.remove('hidden');
+  document.getElementById('tabAnimals').classList.add('hidden');
+  document.getElementById('tabBgs').classList.add('hidden');
+  showPanel('customPanel');
+}
+
+// Tab switching
+document.querySelectorAll('.tab-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    document.getElementById('tabBirds').classList.add('hidden');
+    document.getElementById('tabAnimals').classList.add('hidden');
+    document.getElementById('tabBgs').classList.add('hidden');
+    const tab = btn.dataset.tab;
+    if (tab === 'birds') document.getElementById('tabBirds').classList.remove('hidden');
+    else if (tab === 'animals') document.getElementById('tabAnimals').classList.remove('hidden');
+    else document.getElementById('tabBgs').classList.remove('hidden');
+    sfxButton();
+  });
+});
+
+// ===================== GAME FLOW =====================
+function startGame() {
+  // Change the visible game state first; audio is optional and must never block play.
+  score = 0;
+  isNewBest = false;
+  started = false;
+  shownScore = -1;
+  gameState = State.PLAYING;
+  resetBird();
+  resetPipes();
+  particles.length = 0;
+  var hint = document.getElementById('tapHint');
+  if (hint) hint.classList.remove('hidden');
+  showPanel(null);
+  showHUD(true);
+  var scoreEl = document.getElementById('hudScore');
+  if (scoreEl) scoreEl.textContent = '0';
+
+  // AudioContext is not available in every embedded browser; fail silently.
+  try {
+    initAudio();
+    resumeAudio();
+    if (settings.music && audioCtx) startMusic();
+    sfxButton();
+  } catch (error) {}
+}
+
+function pauseGame() {
+  if (gameState !== State.PLAYING) return;
+  gameState = State.PAUSED;
+  showPanel('pausePanel');
+  showHUD(false);
+  sfxButton();
+}
+
+function resumeGame() {
+  if (gameState !== State.PAUSED) return;
+  gameState = State.PLAYING;
+  showPanel(null);
+  showHUD(true);
+  sfxButton();
+}
+
+function gameOver() {
+  if (gameState === State.GAMEOVER) return;
+  gameState = State.GAMEOVER;
+  overTime = performance.now();
+  document.getElementById('tapHint').classList.add('hidden');
+  bird.alive = false;
+  sfxHit();
+  setTimeout(sfxGameOver, 150);
+  spawnParticles(bird.x, bird.y, 25, '#ff6644', 5, 50);
+  spawnParticles(bird.x, bird.y, 15, '#ffcc00', 4, 40);
+
+  if (score > bestScore) {
+    bestScore = score;
+    isNewBest = true;
+    saveBest();
+    setTimeout(sfxNewBest, 300);
+  }
+
+  const medal = getMedal(score);
+  const medEl = document.getElementById('medalDisplay');
+  medEl.className = 'medal ' + medal.cls;
+  medEl.textContent = medal.text;
+  document.getElementById('goScore').textContent = score;
+  document.getElementById('goBest').textContent = bestScore;
+  document.getElementById('newBestLabel').classList.toggle('hidden', !isNewBest);
+  document.getElementById('menuBest').textContent = 'بهترین: ' + bestScore;
+
+  showHUD(false);
+  setTimeout(() => showPanel('gameOverPanel'), 400);
+}
+
+function goToMenu() {
+  gameState = State.MENU;
+  stopMusic();
+  showPanel('mainMenu');
+  showHUD(false);
+  document.getElementById('menuBest').textContent = 'بهترین: ' + bestScore;
+  sfxButton();
+}
+
+// ===================== INPUT =====================
+canvas.addEventListener('mousedown', (e) => {
+  e.preventDefault();
+  if (gameState === State.PLAYING) flap();
+});
+canvas.addEventListener('touchstart', (e) => {
+  e.preventDefault();
+  if (gameState === State.PLAYING) flap();
+}, { passive: false });
+
+window.addEventListener('keydown', (e) => {
+  if (e.code === 'Space' || e.code === 'ArrowUp') {
+    e.preventDefault();
+    if (e.repeat) return;
+    if (gameState === State.PLAYING) flap();
+    else if (gameState === State.GAMEOVER) { if (performance.now() - overTime > 600) startGame(); }
+    else if (gameState === State.MENU) { if (!document.getElementById('mainMenu').classList.contains('hidden')) startGame(); }
+    else if (gameState === State.PAUSED) resumeGame();
+  }
+  if (e.code === 'KeyP') {
+    if (gameState === State.PLAYING) pauseGame();
+    else if (gameState === State.PAUSED) resumeGame();
+  }
+  if (e.code === 'Escape') {
+    if (gameState === State.PLAYING) pauseGame();
+    else if (gameState === State.PAUSED) goToMenu();
+  }
+});
+
+// ===================== BUTTONS =====================
+// btnPlay is handled by the capture-phase compatibility handler above.
+document.getElementById('btnHowTo').addEventListener('click', () => { sfxButton(); showPanel('howToPanel'); });
+document.getElementById('btnHowToBack').addEventListener('click', () => { sfxButton(); showPanel('mainMenu'); });
+document.getElementById('btnSettings').addEventListener('click', () => { sfxButton(); showPanel('settingsPanel'); });
+document.getElementById('btnSettingsBack').addEventListener('click', () => { sfxButton(); saveSettings(); showPanel('mainMenu'); });
+document.getElementById('btnCustom').addEventListener('click', () => { sfxButton(); openCustomPanel(); });
+document.getElementById('btnCustomBack').addEventListener('click', () => { sfxButton(); saveSettings(); showPanel('mainMenu'); });
+document.getElementById('btnResume').addEventListener('click', resumeGame);
+document.getElementById('btnPauseRestart').addEventListener('click', () => { sfxButton(); startGame(); });
+document.getElementById('btnPauseMenu').addEventListener('click', goToMenu);
+document.getElementById('btnRestart').addEventListener('click', () => { sfxButton(); startGame(); });
+document.getElementById('btnGoMenu').addEventListener('click', goToMenu);
+document.getElementById('btnPause').addEventListener('click', () => {
+  if (gameState === State.PLAYING) pauseGame();
+});
+document.getElementById('btnFullscreen').addEventListener('click', () => {
+  sfxButton();
+  const el = document.getElementById('gameContainer');
+  if (!document.fullscreenElement) {
+    (el.requestFullscreen || el.webkitRequestFullscreen || el.msRequestFullscreen || (()=>{})).call(el);
+  } else {
+    (document.exitFullscreen || document.webkitExitFullscreen || document.msExitFullscreen || (()=>{})).call(document);
+  }
+});
+
+// Toggles
+document.getElementById('toggleSound').addEventListener('click', function() {
+  settings.sound = !settings.sound;
+  this.classList.toggle('on', settings.sound);
+  sfxButton();
+  saveSettings();
+});
+document.getElementById('toggleMusic').addEventListener('click', function() {
+  settings.music = !settings.music;
+  this.classList.toggle('on', settings.music);
+  if (settings.music && gameState === State.PLAYING) startMusic();
+  else stopMusic();
+  sfxButton();
+  saveSettings();
+});
+document.getElementById('qualitySelect').addEventListener('change', function() {
+  settings.quality = this.value;
+  dpr = settings.quality === 'high' ? Math.min(window.devicePixelRatio || 1, 2) :
+        settings.quality === 'medium' ? 1.25 : 1;
+  resize();
+  saveSettings();
+});
+document.getElementById('btnResetScore').addEventListener('click', () => {
+  if (confirm('آیا مطمئن هستید که بهترین امتیاز به صفر بازنشانی شود؟')) {
+    bestScore = 0;
+    saveBest();
+    document.getElementById('menuBest').textContent = 'بهترین: 0';
+    sfxButton();
+  }
+});
+
+// ===================== MAIN LOOP =====================
+function update() {
+  if (gameState === State.PLAYING) {
+    if (!started) {
+      bird.y = H / 2 - 40 + Math.sin(frame * 0.08) * 8;
+      bird.rotation = 0;
+      bird.wingPhase += 0.2;
+      updateEnv();
+      return;
+    }
+    updateBird();
+    updatePipes();
+    updateEnv();
+    updateParticles();
+    if (checkCollision()) gameOver();
+    if (score !== shownScore) {
+      shownScore = score;
+      document.getElementById('hudScore').textContent = score;
+    }
+  } else if (gameState === State.MENU) {
+    updateEnv();
+    bird.y = H / 2 - 40 + Math.sin(frame * 0.04) * 12;
+    bird.rotation = Math.sin(frame * 0.04) * 0.15;
+    bird.wingPhase += 0.15;
+  } else if (gameState === State.GAMEOVER) {
+    updateEnv();
+    if (bird.y < H - GROUND_H - 12) {
+      bird.vy += GRAVITY * 0.8;
+      bird.y += bird.vy;
+      bird.rotation = Math.min(1.2, bird.rotation + 0.04);
+    }
+    updateParticles();
+  }
+}
+
+const vignette = (() => {
+  const v = ctx.createRadialGradient(W/2, H/2, W*0.3, W/2, H/2, W*0.75);
+  v.addColorStop(0, 'rgba(0,0,0,0)');
+  v.addColorStop(1, 'rgba(0,0,0,0.18)');
+  return v;
+})();
+
+function draw() {
+  ctx.clearRect(0, 0, W, H);
+  drawBackground();
+  for (const p of pipes) drawPipe(p);
+
+  drawBird();
+
+  drawGround();
+  drawParticles();
+
+  // Vignette
+  ctx.fillStyle = vignette;
+  ctx.fillRect(0, 0, W, H);
+}
+
+function loop(timestamp) {
+  if (!lastTime) lastTime = timestamp;
+  acc += Math.min(100, timestamp - lastTime);
+  lastTime = timestamp;
+  let steps = 0;
+  while (acc >= STEP && steps < 4) {
+    frame++;
+    update();
+    acc -= STEP;
+    steps++;
+  }
+  if (steps === 4) acc = 0;
+  draw();
+  requestAnimationFrame(loop);
+}
+
+// ===================== INIT =====================
+loadSettings();
+resetBird();
+createPipe(W + 50);
+createPipe(W + 50 + PIPE_SPAWN_DIST);
+showPanel('mainMenu');
+showHUD(false);
+requestAnimationFrame(loop);
+
+document.body.addEventListener('touchmove', e => { if (!e.target.closest('.panel')) e.preventDefault(); }, { passive: false });
+
+// Auto-pause + silence when the tab is hidden
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    if (gameState === State.PLAYING && started) pauseGame();
+    if (audioCtx && audioCtx.state === 'running') audioCtx.suspend();
+  } else {
+    lastTime = 0;
+    resumeAudio();
+  }
+});
+
+// Hide fullscreen button where unsupported (e.g. iPhone Safari)
+if (!(document.fullscreenEnabled || document.webkitFullscreenEnabled)) {
+  document.getElementById('btnFullscreen').classList.add('hidden');
+}
+})();
+</script>
+</body>
+</html>
