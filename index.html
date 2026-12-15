@@ -1571,8 +1571,59 @@ function showPanel(id) {
   updateBackButtonVisibility();
 }
 
+let exitPopupOpen = false;
+
+function requestMiniAppExit() {
+  const app = window.Eitaa && window.Eitaa.WebApp;
+  if (!app || typeof app.close !== 'function') {
+    // Outside Eitaa, keep the game open; the host close API is unavailable.
+    updateBackButtonVisibility();
+    return;
+  }
+  if (exitPopupOpen) return;
+  exitPopupOpen = true;
+
+  const finishExit = (buttonId) => {
+    exitPopupOpen = false;
+    if (buttonId !== 'exit') {
+      updateBackButtonVisibility();
+      return;
+    }
+    try {
+      // The user has explicitly confirmed in our own popup; avoid a second
+      // host confirmation dialog, then ask Eitaa to close this mini-app.
+      if (typeof app.disableClosingConfirmation === 'function') app.disableClosingConfirmation();
+      app.close();
+    } catch (e) {
+      console.warn('Eitaa mini-app close failed:', e);
+      updateBackButtonVisibility();
+    }
+  };
+
+  if (typeof app.showPopup === 'function') {
+    try {
+      app.showPopup({
+        title: 'خروج از بازی',
+        message: 'آیا می‌خواهید از برنامک خارج شوید؟',
+        buttons: [
+          { id: 'cancel', type: 'cancel' },
+          { id: 'exit', type: 'destructive', text: 'خروج' }
+        ]
+      }, finishExit);
+      return;
+    } catch (e) {
+      console.warn('Eitaa exit popup failed:', e);
+    }
+  }
+
+  // Compatibility fallback for SDK builds without showPopup.
+  exitPopupOpen = false;
+  if (window.confirm('آیا می‌خواهید از برنامک خارج شوید؟')) finishExit('exit');
+  else updateBackButtonVisibility();
+}
+
 function handleBackNavigation() {
-  // Back is an in-game navigation action only. It must never close the mini-app.
+  // First navigate through the game's screens; only the main menu can exit.
   if (gameState === State.PLAYING) {
     pauseGame();
     return;
@@ -1587,7 +1638,10 @@ function handleBackNavigation() {
     sfxButton();
     return;
   }
-  // Already at the main menu: deliberately remain in the game.
+  if (gameState === State.MENU && activePanelId === 'mainMenu') {
+    requestMiniAppExit();
+    return;
+  }
   updateBackButtonVisibility();
 }
 
