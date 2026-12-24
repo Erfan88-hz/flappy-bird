@@ -456,6 +456,19 @@ canvas {
 #loaderPct{top:68%;font-size:2rem;font-weight:800}
 #loaderTip{top:77%;font-size:.95rem}
 #loaderBy{bottom:calc(18px + env(safe-area-inset-bottom,0px));font-size:.85rem;opacity:.85}
+
+/* ظاهر جدید */
+.panel{background:linear-gradient(165deg,rgba(28,38,70,.94),rgba(10,14,28,.95))!important;border:1px solid rgba(255,255,255,.14)!important;border-radius:26px!important;box-shadow:0 24px 60px rgba(0,0,0,.5),inset 0 1px 0 rgba(255,255,255,.1)!important}
+.panel:not(.hidden){animation:panelIn .28s ease-out}
+@keyframes panelIn{from{opacity:0;transform:translateY(14px) scale(.97)}}
+.btn{border-radius:14px!important;font-weight:800;transition:transform .12s,filter .12s}
+.btn:hover{filter:brightness(1.12)}.btn:active{transform:scale(.95)}
+#mainMenu h1{background:linear-gradient(180deg,#fff3a6,#ffb020);-webkit-background-clip:text;background-clip:text;color:transparent;text-shadow:none}
+#btnPlay{width:100%;font-size:1.15rem}
+.diff{display:flex;gap:6px;padding:5px;margin:0 0 12px;background:rgba(0,0,0,.35);border-radius:16px}
+.diff button{flex:1;border:0;border-radius:12px;padding:9px 4px;background:none;color:#aab4d0;font:inherit;font-weight:800;cursor:pointer}
+.diff button[aria-pressed="true"]{color:#08101f;background:var(--c);box-shadow:0 4px 14px rgba(0,0,0,.4)}
+@media (prefers-reduced-motion:reduce){.panel{animation:none!important}}
 </style>
 </head>
 <body>
@@ -468,6 +481,8 @@ canvas {
       <canvas id="mascot" width="300" height="180" aria-hidden="true"></canvas>
       <h1>پرنده پرشی</h1>
       <div id="menuBest" style="color:#ffd700;font-size:1.1rem;margin:10px 0 14px;">بهترین: 0</div>
+      <div class="diff" role="group" aria-label="درجه سختی"><button type="button" data-diff="easy" aria-pressed="false" style="--c:#5ee6a0">آسان</button><button type="button" data-diff="normal" aria-pressed="false" style="--c:#ffd34d">متوسط</button><button type="button" data-diff="hard" aria-pressed="false" style="--c:#ff6b7a">سخت</button></div>
+      <div id="diffInfo" style="font-size:.8rem;color:#aab4d0;margin:-4px 0 12px"></div>
       <button class="btn btn-primary" id="btnPlay">▶ شروع بازی</button>
       <br>
       <button class="btn btn-custom" id="btnCustom">🎨 شخصی‌سازی</button>
@@ -490,6 +505,9 @@ canvas {
         • P یا دکمه توقف برای مکث<br>
         • از شکاف بین لوله‌ها عبور کنید و امتیاز بگیرید<br>
         • به لوله‌ها و زمین برخورد نکنید<br>
+        • <strong>آسان:</strong> یک سپر، شکاف باز و سرعت کم<br>
+        • <strong>متوسط:</strong> لوله‌های متحرک از امتیاز ۱۵، سکه ۲ برابر<br>
+        • <strong>سخت:</strong> سریع و تنگ با لوله‌های متحرک، سکه ۳ برابر<br>
         • از بخش <strong>شخصی‌سازی</strong> پرنده و پس‌زمینه را عوض کنید
       </div>
       <button class="btn btn-primary" id="btnHowToBack">بازگشت</button>
@@ -742,7 +760,23 @@ let acc = 0;
 let frame = 0;
 let lastTime = 0;
 
+const LEVELS = {
+  easy:   { name: 'آسان', speed: 2.1, gap: 212, dist: 310, inc: 0.1, max: 3.6, minGap: 180, move: 0, from: 0, shields: 1, coin: 1, info: 'شکاف باز، سرعت کم و یک سپر' },
+  normal: { name: 'متوسط', speed: 2.8, gap: PIPE_GAP_BASE, dist: 280, inc: 0.18, max: 5.2, minGap: 138, move: 22, from: 15, shields: 0, coin: 2, info: 'از امتیاز ۱۵ لوله‌ها حرکت می‌کنند؛ سکه ۲ برابر' },
+  hard:   { name: 'سخت', speed: 3.5, gap: 148, dist: 260, inc: 0.24, max: 6.2, minGap: 128, move: 38, from: 0, shields: 0, coin: 3, info: 'سریع، تنگ و لوله‌های متحرک؛ سکه ۳ برابر' }
+};
+let levelBest = {};
+let shields = 0, invul = 0;
+const level = () => LEVELS[settings.difficulty];
+function applyDifficulty(id) {
+  settings.difficulty = LEVELS[id] ? id : 'normal';
+  document.querySelectorAll('[data-diff]').forEach(b => b.setAttribute('aria-pressed', b.dataset.diff === settings.difficulty));
+  document.getElementById('diffInfo').textContent = level().info;
+}
+document.querySelectorAll('[data-diff]').forEach(b => b.addEventListener('click', () => { applyDifficulty(b.dataset.diff); saveSettings(); menu(); sfxButton(); }));
+
 let settings = {
+  difficulty: 'normal',
   sound: true,
   music: true,
   quality: 'high',
@@ -826,6 +860,7 @@ function loadSettings() {
     if (s) {
       const parsed = JSON.parse(s);
       if (parsed && typeof parsed === 'object') {
+        if (LEVELS[parsed.difficulty]) settings.difficulty = parsed.difficulty;
         if (typeof parsed.sound === 'boolean') settings.sound = parsed.sound;
         if (typeof parsed.music === 'boolean') settings.music = parsed.music;
         if (['high', 'medium', 'low'].includes(parsed.quality)) settings.quality = parsed.quality;
@@ -834,7 +869,9 @@ function loadSettings() {
       }
     }
     bestScore = parseInt(localStorage.getItem('flappy_v2_best') || '0', 10) || 0;
+    levelBest = JSON.parse(localStorage.getItem('flappy_v2_level_best')) || { normal: bestScore };
   } catch(e) {}
+  applyDifficulty(settings.difficulty);
   applyCharacter(settings.characterId);
   applyBackground(settings.backgroundId);
   applySettingsUI();
@@ -1146,6 +1183,8 @@ function drawCharacter(c, x, y, rot, wingPhase, scale = 1) {
 }
 
 function drawBird() {
+  if (invul > 0 && invul % 12 < 6) return;
+  if (shields > 0 && gameState !== State.MENU) { ctx.beginPath(); ctx.arc(bird.x, bird.y, 27, 0, 6.29); ctx.strokeStyle = 'rgba(94,230,160,.85)'; ctx.lineWidth = 3; ctx.stroke(); }
   const c = currentChar;
   if (gameState === State.PLAYING && started && !calm && settings.quality !== 'low') {
     ctx.fillStyle = c.body[0];
@@ -1167,13 +1206,14 @@ function createPipe(x) {
   const minTop = 70;
   const maxTop = H - GROUND_H - pipeGap - 70;
   const topH = minTop + Math.random() * (maxTop - minTop);
-  pipes.push({ x, topH, gap: pipeGap, scored: false, coin: true, width: PIPE_W });
+  pipes.push({ x, base: topH, phase: Math.random() * 6.28, topH, gap: pipeGap, scored: false, coin: true, width: PIPE_W });
 }
 
 function resetPipes() {
   pipes.length = 0;
-  pipeSpeed = 2.8;
-  pipeGap = PIPE_GAP_BASE;
+  pipeSpeed = level().speed;
+  pipeGap = level().gap;
+  PIPE_SPAWN_DIST = level().dist;
   nextPipeX = ox + 560;
   createPipe(nextPipeX);
   createPipe(nextPipeX + PIPE_SPAWN_DIST);
@@ -1184,15 +1224,19 @@ function updatePipes() {
   for (let i = pipes.length - 1; i >= 0; i--) {
     const p = pipes[i];
     p.x -= pipeSpeed;
-    if (p.coin && Math.hypot(p.x + p.width / 2 - bird.x, p.topH + p.gap / 2 - bird.y) < 24) { p.coin = false; meta.coins++; progress('coins'); sfxButton(); popup('+سکه', p.x + 36, p.topH + p.gap / 2, '#ffe45c'); spawnParticles(bird.x, bird.y, 8, '#ffe45c', 3, 25); }
+    if (level().move && score >= level().from) {
+      p.phase += 0.025;
+      p.topH = Math.max(55, Math.min(H - GROUND_H - p.gap - 55, p.base + Math.sin(p.phase) * level().move));
+    }
+    if (p.coin && Math.hypot(p.x + p.width / 2 - bird.x, p.topH + p.gap / 2 - bird.y) < 24) { p.coin = false; meta.coins += level().coin; progress('coins'); sfxButton(); popup('+' + fa(level().coin) + ' سکه', p.x + 36, p.topH + p.gap / 2, '#ffe45c'); spawnParticles(bird.x, bird.y, 8, '#ffe45c', 3, 25); }
     if (!p.scored && p.x + p.width < bird.x) {
       p.scored = true;
       score++; progress('pipes'); popup('+۱', bird.x, bird.y - 30, '#fff'); const el = document.getElementById('hudScore'); el.classList.remove('bump'); void el.offsetWidth; el.classList.add('bump');
       sfxScore();
       spawnParticles(bird.x, bird.y, 10, '#ffd700', 3.5, 35);
       if (score % 5 === 0) {
-        pipeSpeed = Math.min(5.5, pipeSpeed + 0.18);
-        pipeGap = Math.max(130, pipeGap - 2);
+        pipeSpeed = Math.min(level().max, pipeSpeed + level().inc);
+        pipeGap = Math.max(level().minGap, pipeGap - 2);
       }
     }
     if (p.x + p.width < ox - 20) pipes.splice(i, 1);
@@ -1617,6 +1661,8 @@ function startGame() {
   initAudio();
   resumeAudio();
   score = 0;
+  shields = level().shields;
+  invul = 0;
   isNewBest = false;
   started = false;
   shownScore = -1;
@@ -1665,8 +1711,12 @@ function gameOver() {
 
   if (score > bestScore) {
     bestScore = score;
-    isNewBest = true;
     saveBest();
+  }
+  if (score > (levelBest[settings.difficulty] || 0)) {
+    levelBest[settings.difficulty] = score;
+    isNewBest = true;
+    try { localStorage.setItem('flappy_v2_level_best', JSON.stringify(levelBest)); } catch (e) {}
     setTimeout(sfxNewBest, 300);
   }
 
@@ -1677,7 +1727,7 @@ function gameOver() {
   document.getElementById('goScore').textContent = '۰';
   const t0 = performance.now(), final = score, up = t => { const k = Math.max(0, Math.min(1, (t - t0) / 700)); document.getElementById('goScore').textContent = fa(Math.round(final * k)); if (k < 1) requestAnimationFrame(up); }; requestAnimationFrame(up);
   if (isNewBest && !calm) ['#ff4d8d', '#ffd700', '#42e6a4', '#4fc3ff'].forEach(c => spawnParticles(ox + 240, 160, 20, c, 7, 70));
-  document.getElementById('goBest').textContent = fa(bestScore);
+  document.getElementById('goBest').textContent = `${fa(levelBest[settings.difficulty] || 0)} (${level().name})`;
   record();
   document.getElementById('newBestLabel').classList.toggle('hidden', !isNewBest);
   menu();
@@ -1782,6 +1832,8 @@ document.getElementById('qualitySelect').addEventListener('change', function() {
 document.getElementById('btnResetScore').addEventListener('click', () => {
   ask('آیا مطمئن هستید که بهترین امتیاز به صفر بازنشانی شود؟', ok => { if (!ok) return;
     bestScore = 0;
+    levelBest = {};
+    try { localStorage.removeItem('flappy_v2_level_best'); } catch (e) {}
     saveBest();
     document.getElementById('menuBest').textContent = 'بهترین: ۰';
     sfxButton();
@@ -1806,7 +1858,13 @@ function update() {
     updatePipes();
     updateEnv();
     updateParticles();
-    if (checkCollision()) gameOver();
+    if (invul > 0) invul--;
+    if (checkCollision()) {
+      const ground = bird.y + 12 >= H - GROUND_H;
+      if (invul > 0) { if (ground) bird.vy = FLAP_FORCE; }
+      else if (shields > 0) { shields--; invul = 90; bird.vy = ground ? FLAP_FORCE : -4; popup('سپر شکست!', bird.x, bird.y - 30, '#5ee6a0'); sfxHit(); }
+      else gameOver();
+    }
     if (score !== shownScore) {
       shownScore = score;
       document.getElementById('hudScore').textContent = fa(score);
@@ -1931,14 +1989,14 @@ const MISSIONS = [['pipes', 20, 15, 'عبور از ۲۰ لوله'], ['coins', 10
 function saveMeta() { try { localStorage.setItem('flappy_v2_meta', JSON.stringify(meta)); } catch (e) {} }
 function today() { const d = new Date().toDateString(); if (meta.day !== d) { meta.day = d; meta.prog = {}; meta.done = {}; } }
 function progress(k) { today(); meta.prog[k] = (meta.prog[k] || 0) + 1; for (const [id, goal, pay] of MISSIONS) if (!meta.done[id] && meta.prog[id] >= goal) { meta.done[id] = 1; meta.coins += pay; } }
-function menu() { document.getElementById('menuBest').textContent = `بهترین: ${fa(bestScore)} | سکه: ${fa(meta.coins)}`; }
-function record() { progress('games'); if (score) meta.board = [...meta.board, { s: score, d: new Date().toLocaleDateString('fa-IR') }].sort((a, b) => b.s - a.s).slice(0, 10); saveMeta(); menu(); }
+function menu() { document.getElementById('menuBest').textContent = `رکورد ${level().name}: ${fa(levelBest[settings.difficulty] || 0)} | سکه: ${fa(meta.coins)}`; }
+function record() { progress('games'); if (score) meta.board = [...meta.board, { s: score, l: level().name, d: new Date().toLocaleDateString('fa-IR') }].sort((a, b) => b.s - a.s).slice(0, 10); saveMeta(); menu(); }
 function pauseLabels() { document.getElementById('btnPSound').textContent = 'صدا: ' + (settings.sound ? 'روشن' : 'خاموش'); document.getElementById('btnPMusic').textContent = 'موسیقی: ' + (settings.music ? 'روشن' : 'خاموش'); }
 for (const [b, t] of [['btnPSound', 'toggleSound'], ['btnPMusic', 'toggleMusic']]) document.getElementById(b).onclick = () => { document.getElementById(t).click(); pauseLabels(); };
 document.getElementById('btnBoard').onclick = () => {
   today(); sfxButton();
   document.getElementById('missions').innerHTML = MISSIONS.map(([id, g, pay, t]) => `<div>${meta.done[id] ? '✅' : '⬜'} ${t}: ${fa(Math.min(g, meta.prog[id] || 0))} از ${fa(g)} (${fa(pay)} سکه)</div>`).join('');
-  document.getElementById('board').innerHTML = meta.board.map((e, i) => `<div>${fa(i + 1)}. امتیاز ${fa(e.s)} (${e.d})</div>`).join('') || '<div>هنوز امتیازی ثبت نشده. یک دور بازی کنید.</div>';
+  document.getElementById('board').innerHTML = meta.board.map((e, i) => `<div>${fa(i + 1)}. امتیاز ${fa(e.s)} - ${e.l || "متوسط"} (${e.d})</div>`).join('') || '<div>هنوز امتیازی ثبت نشده. یک دور بازی کنید.</div>';
   showPanel('boardPanel');
 };
 document.getElementById('btnBoardBack').onclick = () => showPanel('mainMenu');
